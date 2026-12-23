@@ -1,6 +1,6 @@
 package com.kdm.migration.config;
 
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.batch.core.Job;
 import org.springframework.batch.core.Step;
@@ -31,11 +31,15 @@ import java.util.*;
 
 @Slf4j
 @Configuration
-@RequiredArgsConstructor
 public class MigrationBatchConfig {
 
     private static final int CHUNK_SIZE = 1000;
-    private static final int CONCURRENCY_LIMIT = 5; // 동시에 이관할 테이블 개수
+    private final int concurrency;
+
+    public MigrationBatchConfig(@Value("${migration.concurrency:5}") int concurrency) {
+        if (concurrency < 1) throw new IllegalArgumentException("migration.concurrency must be positive");
+        this.concurrency = concurrency;
+    }
 
     @Bean
     public Job masterMigrationJob(JobRepository jobRepository,
@@ -74,7 +78,7 @@ public class MigrationBatchConfig {
     @Bean
     public TaskExecutor taskExecutor() {
         SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor();
-        executor.setConcurrencyLimit(CONCURRENCY_LIMIT); // 시스템 자원 보호를 위한 동시성 제어
+        executor.setConcurrencyLimit(concurrency);
         return executor;
     }
 

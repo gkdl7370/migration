@@ -31,4 +31,14 @@ dependencies {
 	// Test
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
 	testImplementation 'org.springframework.batch:spring-batch-test'
+	testRuntimeOnly 'com.h2database:h2:2.2.224'
+}
+
+tasks.register('migrationCheck', Test) {
+	useJUnitPlatform()
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	include '**/MigrationCheck.class'
+	include '**/MigrationSqlBuilderTest.class'
+	outputs.upToDateWhen { false }
 }
