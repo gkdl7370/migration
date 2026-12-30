@@ -3,6 +3,8 @@ package com.kdm.migration;
 import com.kdm.migration.config.MigrationBatchConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
 import org.springframework.batch.core.*;
 import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
 import org.springframework.batch.core.launch.JobLauncher;
@@ -49,14 +51,27 @@ class MigrationCheck {
         }
     }
 
+    @TempDir Path temp;
+
     @Test
     void migrate(@Autowired DataSource target, @Autowired JobLauncher launcher,
                  @Autowired JobRepository repo, @Autowired JdbcTransactionManager tx) throws Exception {
-        var source = new DriverManagerDataSource("jdbc:h2:mem:source;MODE=Oracle;DB_CLOSE_DELAY=-1");
+        boolean large = DB != null && !"small".equals(System.getenv("MIG_PROFILE"));
+        String url = large ? "jdbc:h2:file:" + temp.resolve("source") + ";MODE=Oracle;CACHE_SIZE=32768"
+                : "jdbc:h2:mem:source;MODE=Oracle;DB_CLOSE_DELAY=-1";
+        var source = new DriverManagerDataSource(url);
+        // Keep the file database open across table reads, then close before TempDir cleanup.
+        try (var keepOpen = source.getConnection()) {
+            runMigration(source, target, launcher, repo, tx, large);
+        }
+    }
+
+    private void runMigration(DataSource source, DataSource target, JobLauncher launcher,
+                              JobRepository repo, JdbcTransactionManager tx, boolean large) throws Exception {
         var src = new JdbcTemplate(source);
         var dst = new JdbcTemplate(target);
         int tables = DB == null ? 2 : 140;
-        int rows = DB == null ? 1001 : 1000;
+        int rows = DB == null ? 1001 : large ? 100_000 : 1000;
         src.execute("create schema KDM");
         dst.execute("create schema KDM");
         for (int i = 0; i < tables; i++) {
@@ -66,7 +81,7 @@ class MigrationCheck {
             src.execute("insert into KDM.T_" + i + " select x,x+0.25,case when mod(x,7)=0 then null else 'R"
                     + i + "' end, timestamp '2024-11-01 01:02:03' from system_range(1," + rows + ")");
         }
-        int[] limits = DB == null ? new int[]{1,5} : new int[]{5,1,3,5,3,5,1,5,1,3};
+        int[] limits = DB == null ? new int[]{1,5} : large ? new int[]{5} : new int[]{5,1,3,5,3,5,1,5,1,3};
         for (int run = 0; run < limits.length; run++) {
             int limit = limits[run];
             long start = System.nanoTime();
@@ -84,7 +99,8 @@ class MigrationCheck {
                         + " and observed_at=timestamp '2024-11-01 01:02:03'", Integer.class));
                 if (run + 1 < limits.length) dst.execute("truncate table " + table);
             }
-            System.out.printf("verified trial=%d concurrency=%d ms=%d%n", run, limit, millis);
+            System.out.printf("verified trial=%d concurrency=%d ms=%d tables=%d rows=%d%n",
+                    run, limit, millis, tables, tables * rows);
         }
     }
 }

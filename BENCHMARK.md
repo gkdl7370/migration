@@ -1,5 +1,32 @@
 # 테이블 병렬 이관 검증
 
+## 기본 PostgreSQL 검사: 1,400만 행
+
+파일 기반 H2(Oracle 호환 모드)에 생성한 합성 데이터를 PostgreSQL 17.2로 이관했다.
+실측 시간은 **170.575초**, 처리량은 14,000,000 ÷ 170.575 ≈ **82,075행/초**다.
+메타데이터 탐색부터 Job 종료까지 측정하고 원본 생성 및 결과 검증은 제외했다.
+
+140개 테이블 × 100,000행, 동시 실행 5개, 예열 없이 1회 실행한다.
+JVM에 원본 전체를 유지하지 않도록 임시 파일 기반 H2를 사용한다.
+테이블별 100개 데이터 Chunk(각 1,000행)를 처리하고 전체 행을 검증한다.
+아래 비교와 원본 저장 방식 및 반복 횟수가 다르므로 단축률을 그대로 적용할 수 없다.
+
+### 검증 결과
+
+Gradle 테스트 결과 XML의 출력 발췌(테스트 1개, 실패·오류·건너뜀 0개):
+
+```text
+verified trial=0 concurrency=5 ms=170575 tables=140 rows=14000000
+```
+
+[`MigrationCheck`](src/test/java/com/kdm/migration/MigrationCheck.java)는 다음 조건을 모두 만족해야 위 로그를 출력한다.
+
+1. Job 상태가 `COMPLETED`이고 실행한 Step이 140개다.
+2. 각 대상 테이블의 전체 행 수가 100,000개다.
+3. 각 테이블에서 ID 범위, 소수 값(`id + 0.25`), 7의 배수 ID의 NULL 여부, 나머지 행의 테이블별 문자열과 고정 시각이 생성 규칙에 맞는 행도 100,000개다.
+
+## 소규모 비교: 14만 행
+
 운영 Oracle 이관량이나 도입 전후 수치가 아닌 로컬 합성 데이터 비교다.
 H2 Oracle 호환 모드 → PostgreSQL 17.2, 140개 테이블 × 1,000행, 테이블당 1 Chunk.
 메타데이터 탐색부터 Spring Batch Job 종료까지 측정했다. 데이터 생성, 대상 초기화 및 결과 검증은 제외했다.
@@ -20,4 +47,5 @@ H2 Oracle 호환 모드 → PostgreSQL 17.2, 140개 테이블 × 1,000행, 테�
 - 위 성능 검사는 127.0.0.1:55483의 PostgreSQL에 매번 빈 전용 DB를 새로 만들고
   MIG_TEST_DB=migtest123 형태의 DB명과 PGUSER, PGPASSWORD를 환경 변수로 지정한 뒤 같은 명령으로 실행한다.
   대상에 Batch 메타데이터 및 KDM 스키마를 생성하고 반복 사이 테스트 테이블을 비운다. 운영 DB 사용 금지.
-- build/test-results/migrationCheck 의 XML에서 verified trial을 검색한다. trial=0은 예열이다.
+- PostgreSQL 기본 검사는 MIG_PROFILE을 설정하지 않는다. 14만 행 비교만 PowerShell에서 `$env:MIG_PROFILE='small'`로 지정한다.
+- build/test-results/migrationCheck 의 XML에서 verified trial을 검색한다. 소규모 비교에서만 trial=0이 예열이다.
